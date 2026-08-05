@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use tracing::Instrument;
+
 mod connection;
 mod pool;
 pub mod prelude;
@@ -171,24 +173,44 @@ where
 {
     /// Retrieves a connection and immediately begins a new transaction.
     ///
-    /// The returned [`Transaction`] is instrumented for tracing.
-    pub async fn begin<'c>(&'c self) -> Result<Transaction<'c, DB>, sqlx::Error> {
-        self.inner.begin().await.map(|inner| Transaction {
-            inner,
-            attributes: self.attributes.clone(),
-        })
+    /// The returned [`Transaction`] is instrumented for tracing, and the `BEGIN`
+    /// itself gets its own span — acquiring the connection is often where a
+    /// saturated pool shows up as latency.
+    pub async fn begin<'c>(&'c self) -> Result<Transaction<'c, DB>, sqlx::Error>
+    where
+        DB: crate::prelude::Database,
+    {
+        let span = crate::span::span_for_sql::<DB>("sqlx.begin", "BEGIN", &self.attributes);
+        self.inner
+            .begin()
+            .instrument(span)
+            .await
+            .inspect_err(crate::span::record_error)
+            .map(|inner| Transaction {
+                inner,
+                attributes: self.attributes.clone(),
+            })
     }
 
     /// Attempts to retrieve a connection and immediately begins a new transaction if successful.
     ///
     /// The returned [`Transaction`] is instrumented for tracing.
-    pub async fn try_begin<'c>(&'c self) -> Result<Option<Transaction<'c, DB>>, sqlx::Error> {
-        self.inner.try_begin().await.map(|t| {
-            t.map(|inner| Transaction {
-                inner,
-                attributes: self.attributes.clone(),
+    pub async fn try_begin<'c>(&'c self) -> Result<Option<Transaction<'c, DB>>, sqlx::Error>
+    where
+        DB: crate::prelude::Database,
+    {
+        let span = crate::span::span_for_sql::<DB>("sqlx.begin", "BEGIN", &self.attributes);
+        self.inner
+            .try_begin()
+            .instrument(span)
+            .await
+            .inspect_err(crate::span::record_error)
+            .map(|t| {
+                t.map(|inner| Transaction {
+                    inner,
+                    attributes: self.attributes.clone(),
+                })
             })
-        })
     }
 
     /// Acquires a pooled connection, instrumented for tracing.

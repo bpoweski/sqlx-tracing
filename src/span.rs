@@ -106,6 +106,9 @@ pub(crate) fn span_for_sql<DB: crate::prelude::Database>(
     }
 
     let span = match name {
+        "sqlx.begin" => span!("sqlx.begin"),
+        "sqlx.commit" => span!("sqlx.commit"),
+        "sqlx.rollback" => span!("sqlx.rollback"),
         "sqlx.describe" => span!("sqlx.describe"),
         "sqlx.execute" => span!("sqlx.execute"),
         "sqlx.execute_many" => span!("sqlx.execute_many"),

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - derive `db.operation.name`, `db.collection.name`, and `db.query.summary` from the statement, via a scanner that skips comments, string literals, and CTE bodies
+- span `BEGIN`, `COMMIT`, and `ROLLBACK` (`Pool::begin`, `Pool::try_begin`, `Transaction::commit`, `Transaction::rollback`), which previously bypassed the traced executor and so left transaction boundaries and commit latency invisible in the span tree
 - add `offline` feature to enable `Executor::describe` tracing for compile-time `query!` / offline mode (sqlx 0.9 gates `describe` behind its own offline support; enable with `sqlx-tracing/offline` alongside your database feature, e.g. `features = ["postgres", "offline"]`)
 - add SQLite compile-time `query!` coverage for pools, acquired connections, and transaction executors
 

@@ -18,13 +18,30 @@ where
     }
 
     /// Commits this transaction or savepoint.
+    ///
+    /// Spanned separately from the statements it commits: on most engines this is
+    /// where the durability wait lands, so folding it into the last statement's
+    /// span would hide it.
     pub async fn commit(self) -> Result<(), Error> {
-        self.inner.commit().await
+        let span = crate::span::span_for_sql::<DB>("sqlx.commit", "COMMIT", &self.attributes);
+        self.inner
+            .commit()
+            .instrument(span)
+            .await
+            .inspect_err(crate::span::record_error)
     }
 
     /// Aborts this transaction or savepoint.
+    ///
+    /// Spanned so a rolled-back unit of work is distinguishable from a committed
+    /// one in the trace, rather than only in logs.
     pub async fn rollback(self) -> Result<(), Error> {
-        self.inner.rollback().await
+        let span = crate::span::span_for_sql::<DB>("sqlx.rollback", "ROLLBACK", &self.attributes);
+        self.inner
+            .rollback()
+            .instrument(span)
+            .await
+            .inspect_err(crate::span::record_error)
     }
 }
 
