@@ -178,16 +178,33 @@ pub fn record_optional<T>(value: &Option<T>) {
     );
 }
 
+/// Whether an error means the statement failed, as opposed to succeeding and
+/// matching nothing.
+///
+/// `fetch_one` and `fetch_optional` turn an empty result set into
+/// [`sqlx::Error::RowNotFound`], but the database executed the statement and
+/// answered it. Marking that span failed paints every "does this row exist?"
+/// lookup red and buries the statements that genuinely broke — and it disagrees
+/// with the caller, which reports the same outcome as an ordinary not-found.
+fn is_operation_failure(err: &sqlx::Error) -> bool {
+    !matches!(err, sqlx::Error::RowNotFound)
+}
+
 /// Records error details in the current tracing span for a SQLx error.
 /// Sets OpenTelemetry status and error fields for observability backends.
 ///
 /// The message rides on `otel.status_description`, which is where the conventions
 /// put it; there is no span attribute for a stacktrace.
+///
+/// `error.type` is recorded for every error, including the ones that leave the
+/// span status unset: the classification is still worth querying even when the
+/// outcome was not a failure.
 pub fn record_error(err: &sqlx::Error) {
     let span = tracing::Span::current();
-    // Mark the span as an error for OpenTelemetry
-    span.record("otel.status_code", "error");
-    span.record("otel.status_description", err.to_string());
+    if is_operation_failure(err) {
+        span.record("otel.status_code", "error");
+        span.record("otel.status_description", err.to_string());
+    }
 
     // A SQLSTATE is exactly what `error.type` asks for — a stable, low-cardinality
     // classification native to the DBMS — so it stands in for the generic variant
@@ -232,14 +249,15 @@ fn error_type(err: &sqlx::Error) -> &'static str {
     }
 }
 
-#[cfg(all(test, feature = "sqlite"))]
+#[cfg(test)]
 mod tests {
-    use sqlx::Execute;
-
     use super::*;
 
+    #[cfg(feature = "sqlite")]
     #[test]
     fn prepare_query_preserves_persistent_flag() {
+        use sqlx::Execute;
+
         let attributes = Attributes::default();
         let query = sqlx::query::<sqlx::Sqlite>("select 1").persistent(false);
 
@@ -247,5 +265,23 @@ mod tests {
             prepare_query::<sqlx::Sqlite, _>("sqlx.fetch_optional", query, &attributes).unwrap();
 
         assert!(!query.persistent());
+    }
+
+    #[test]
+    fn an_empty_result_set_is_not_an_operation_failure() {
+        assert!(!is_operation_failure(&sqlx::Error::RowNotFound));
+    }
+
+    #[test]
+    fn a_driver_failure_is_an_operation_failure() {
+        assert!(is_operation_failure(&sqlx::Error::PoolTimedOut));
+        assert!(is_operation_failure(&sqlx::Error::PoolClosed));
+        assert!(is_operation_failure(&sqlx::Error::WorkerCrashed));
+    }
+
+    #[test]
+    fn every_error_is_classified() {
+        assert_eq!(error_type(&sqlx::Error::RowNotFound), "row_not_found");
+        assert_eq!(error_type(&sqlx::Error::PoolTimedOut), "pool_timed_out");
     }
 }
