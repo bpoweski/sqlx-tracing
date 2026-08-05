@@ -6,6 +6,7 @@ mod connection;
 mod pool;
 pub mod prelude;
 pub(crate) mod span;
+pub(crate) mod summary;
 mod transaction;
 
 #[cfg(feature = "postgres")]

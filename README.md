@@ -6,10 +6,32 @@
 
 - **Automatic Tracing**: All SQLx queries executed through the provided pool are traced using [tracing](https://docs.rs/tracing) spans.
 - **OpenTelemetry Integration**: Traces are compatible with OpenTelemetry, making it easy to export to collectors and observability platforms.
-- **Error Recording**: Errors are automatically annotated with kind, message, and stacktrace in the tracing span.
+- **Semantic Conventions**: Spans follow the stable [OpenTelemetry database conventions](https://opentelemetry.io/docs/specs/semconv/database/database-spans/) — see the table below.
+- **Error Recording**: A failed statement sets the span status, and records the SQLSTATE as `error.type` and `db.response.status_code`.
 - **Returned Rows**: The number of rows returned by queries is recorded for observability.
 - **Database Agnostic**: Supports PostgreSQL, MySQL, and SQLite via feature flags.
 - **SQLx Macros**: Supports compile-time checked `query!` macros with the `offline` feature.
+
+## Span Attributes
+
+Spans are named after `db.query.summary` (for example `SELECT users`) rather than
+after the SQLx client method that issued them, as the conventions prescribe. A
+statement whose leading verb is not recognized keeps its `sqlx.*` name and omits
+the derived attributes — an absent attribute is correct, a guessed one is not.
+
+| Attribute | Value |
+|---|---|
+| `db.system.name` | `postgresql`, `mysql`, or `sqlite` |
+| `db.namespace` | Database name, from the connection URL |
+| `db.query.text` | The statement as executed |
+| `db.query.summary` | `{operation} {table}`, e.g. `SELECT users` |
+| `db.operation.name` | Leading SQL verb, e.g. `SELECT` |
+| `db.collection.name` | Table the statement acts on |
+| `db.response.returned_rows` | Row count, on the non-streaming fetch paths |
+| `db.response.status_code` | SQLSTATE, on failure |
+| `error.type` | SQLSTATE, or a stable variant name for non-database errors |
+| `server.address` / `server.port` | Database host and port |
+| `peer.service` | Pool name, when set via `PoolBuilder::with_name` |
 
 ## Requirements
 

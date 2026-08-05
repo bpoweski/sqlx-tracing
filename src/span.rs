@@ -59,6 +59,10 @@ where
 }
 
 /// Creates a tracing span for a SQL string without decomposing an [`Execute`] value.
+///
+/// Attribute names follow the stable OpenTelemetry database conventions. The
+/// `otel.*` fields are not attributes: they are the `tracing-opentelemetry`
+/// bridge's controls for span kind, name, and status.
 pub(crate) fn span_for_sql<DB: crate::prelude::Database>(
     name: &'static str,
     statement: impl AsRef<str>,
@@ -69,31 +73,30 @@ pub(crate) fn span_for_sql<DB: crate::prelude::Database>(
         ($name:literal) => {
             tracing::info_span!(
                 $name,
+                // Table the statement acts on (filled below when recognized)
+                "db.collection.name" = tracing::field::Empty,
                 // Database name (if available)
-                "db.name" = attributes.database,
-                // Operation type (filled by SQLx or left empty)
-                "db.operation" = tracing::field::Empty,
+                "db.namespace" = attributes.database,
+                // Leading SQL verb (filled below when recognized)
+                "db.operation.name" = tracing::field::Empty,
+                // Low-cardinality restatement of the query (filled below)
+                "db.query.summary" = tracing::field::Empty,
                 // The SQL query text
                 "db.query.text" = statement.as_ref(),
-                // Number of affected rows (to be filled after execution)
-                "db.response.affected_rows" = tracing::field::Empty,
                 // Number of returned rows (to be filled after execution)
                 "db.response.returned_rows" = tracing::field::Empty,
-                // Status code of the response (to be filled after execution)
+                // SQLSTATE of a failed statement (to be filled on error)
                 "db.response.status_code" = tracing::field::Empty,
-                // Table name (optional, left empty)
-                "db.sql.table" = tracing::field::Empty,
                 // Database system (e.g., "postgresql", "sqlite")
                 "db.system.name" = DB::SYSTEM,
-                // Error type, message, and stacktrace (to be filled on error)
+                // Low-cardinality error classification (to be filled on error)
                 "error.type" = tracing::field::Empty,
-                "error.message" = tracing::field::Empty,
-                "error.stacktrace" = tracing::field::Empty,
-                // Peer (server) host and port
-                "net.peer.name" = attributes.host,
-                "net.peer.port" = attributes.port,
-                // OpenTelemetry semantic fields
+                // Database server host and port
+                "server.address" = attributes.host,
+                "server.port" = attributes.port,
+                // OpenTelemetry bridge fields
                 "otel.kind" = "client",
+                "otel.name" = tracing::field::Empty,
                 "otel.status_code" = tracing::field::Empty,
                 "otel.status_description" = tracing::field::Empty,
                 // Peer service name (if set)
@@ -102,7 +105,7 @@ pub(crate) fn span_for_sql<DB: crate::prelude::Database>(
         };
     }
 
-    match name {
+    let span = match name {
         "sqlx.describe" => span!("sqlx.describe"),
         "sqlx.execute" => span!("sqlx.execute"),
         "sqlx.execute_many" => span!("sqlx.execute_many"),
@@ -114,6 +117,27 @@ pub(crate) fn span_for_sql<DB: crate::prelude::Database>(
         "sqlx.prepare" => span!("sqlx.prepare"),
         "sqlx.prepare_with" => span!("sqlx.prepare_with"),
         _ => span!("sqlx.query"),
+    };
+
+    record_summary(&span, statement.as_ref());
+    span
+}
+
+/// Records the query descriptors and renames the span to `db.query.summary`, as
+/// the conventions prescribe. A statement the scanner cannot read leaves the
+/// fields unset and the span under its `sqlx.*` name, which is more useful than
+/// a guess.
+fn record_summary(span: &tracing::Span, statement: &str) {
+    let summary = crate::summary::summarize(statement);
+    if let Some(operation) = summary.operation {
+        span.record("db.operation.name", operation);
+    }
+    if let Some(target) = summary.target {
+        span.record("db.collection.name", target);
+    }
+    if let Some(text) = summary.text() {
+        span.record("db.query.summary", text.as_str());
+        span.record("otel.name", text.as_str());
     }
 }
 
@@ -153,29 +177,56 @@ pub fn record_optional<T>(value: &Option<T>) {
 
 /// Records error details in the current tracing span for a SQLx error.
 /// Sets OpenTelemetry status and error fields for observability backends.
+///
+/// The message rides on `otel.status_description`, which is where the conventions
+/// put it; there is no span attribute for a stacktrace.
 pub fn record_error(err: &sqlx::Error) {
     let span = tracing::Span::current();
     // Mark the span as an error for OpenTelemetry
     span.record("otel.status_code", "error");
     span.record("otel.status_description", err.to_string());
-    // Classify error type as client or server
-    match err {
-        sqlx::Error::ColumnIndexOutOfBounds { .. }
-        | sqlx::Error::ColumnDecode { .. }
-        | sqlx::Error::ColumnNotFound(_)
-        | sqlx::Error::Decode { .. }
-        | sqlx::Error::Encode { .. }
-        | sqlx::Error::RowNotFound
-        | sqlx::Error::TypeNotFound { .. } => {
-            span.record("error.type", "client");
-        }
-        _ => {
-            span.record("error.type", "server");
-        }
+
+    // A SQLSTATE is exactly what `error.type` asks for — a stable, low-cardinality
+    // classification native to the DBMS — so it stands in for the generic variant
+    // name whenever the server supplied one.
+    if let sqlx::Error::Database(db_err) = err
+        && let Some(code) = db_err.code()
+    {
+        span.record("db.response.status_code", code.as_ref());
+        span.record("error.type", code.as_ref());
+        return;
     }
-    // Attach error message and stacktrace for debugging
-    span.record("error.message", err.to_string());
-    span.record("error.stacktrace", format!("{err:?}"));
+    span.record("error.type", error_type(err));
+}
+
+/// Classifies a non-database error. The values are fixed strings rather than
+/// formatted text so `error.type` stays low-cardinality, per the conventions.
+fn error_type(err: &sqlx::Error) -> &'static str {
+    match err {
+        sqlx::Error::AnyDriverError(_) => "any_driver_error",
+        sqlx::Error::BeginFailed => "begin_failed",
+        sqlx::Error::ColumnDecode { .. } => "column_decode",
+        sqlx::Error::ColumnIndexOutOfBounds { .. } => "column_index_out_of_bounds",
+        sqlx::Error::ColumnNotFound(_) => "column_not_found",
+        sqlx::Error::ConfigFile(_) => "config_file",
+        sqlx::Error::Configuration(_) => "configuration",
+        sqlx::Error::Database(_) => "database",
+        sqlx::Error::Decode(_) => "decode",
+        sqlx::Error::Encode(_) => "encode",
+        sqlx::Error::InvalidArgument(_) => "invalid_argument",
+        sqlx::Error::InvalidSavePointStatement => "invalid_save_point_statement",
+        sqlx::Error::Io(_) => "io",
+        sqlx::Error::Migrate(_) => "migrate",
+        sqlx::Error::PoolClosed => "pool_closed",
+        sqlx::Error::PoolTimedOut => "pool_timed_out",
+        sqlx::Error::Protocol(_) => "protocol",
+        sqlx::Error::RowNotFound => "row_not_found",
+        sqlx::Error::Tls(_) => "tls",
+        sqlx::Error::TypeNotFound { .. } => "type_not_found",
+        sqlx::Error::WorkerCrashed => "worker_crashed",
+        // `sqlx::Error` is non-exhaustive; `_OTHER` is the conventions' fallback.
+        _ => "_OTHER",
+    }
 }
 
 #[cfg(all(test, feature = "sqlite"))]
