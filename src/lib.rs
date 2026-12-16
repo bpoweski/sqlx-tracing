@@ -2,10 +2,13 @@
 
 use std::sync::Arc;
 
+use tracing::Instrument;
+
 mod connection;
 mod pool;
 pub mod prelude;
 pub(crate) mod span;
+pub(crate) mod summary;
 mod transaction;
 
 #[cfg(feature = "postgres")]
@@ -170,9 +173,23 @@ where
 {
     /// Retrieves a connection and immediately begins a new transaction.
     ///
-    /// The returned [`Transaction`] is instrumented for tracing.
-    pub async fn begin<'c>(&'c self) -> Result<Transaction<'c, DB>, sqlx::Error> {
-        self.inner.begin().await.map(|inner| Transaction {
+    /// The returned [`Transaction`] is instrumented for tracing, and the `BEGIN`
+    /// itself gets its own span — acquiring the connection is often where a
+    /// saturated pool shows up as latency.
+    pub async fn begin<'c>(&'c self) -> Result<Transaction<'c, DB>, sqlx::Error>
+    where
+        DB: crate::prelude::Database,
+    {
+        let span = crate::span::span_for_sql::<DB>("sqlx.begin", "BEGIN", &self.attributes);
+        async {
+            self.inner
+                .begin()
+                .await
+                .inspect_err(crate::span::record_error)
+        }
+        .instrument(span)
+        .await
+        .map(|inner| Transaction {
             inner,
             attributes: self.attributes.clone(),
         })
@@ -181,8 +198,20 @@ where
     /// Attempts to retrieve a connection and immediately begins a new transaction if successful.
     ///
     /// The returned [`Transaction`] is instrumented for tracing.
-    pub async fn try_begin<'c>(&'c self) -> Result<Option<Transaction<'c, DB>>, sqlx::Error> {
-        self.inner.try_begin().await.map(|t| {
+    pub async fn try_begin<'c>(&'c self) -> Result<Option<Transaction<'c, DB>>, sqlx::Error>
+    where
+        DB: crate::prelude::Database,
+    {
+        let span = crate::span::span_for_sql::<DB>("sqlx.begin", "BEGIN", &self.attributes);
+        async {
+            self.inner
+                .try_begin()
+                .await
+                .inspect_err(crate::span::record_error)
+        }
+        .instrument(span)
+        .await
+        .map(|t| {
             t.map(|inner| Transaction {
                 inner,
                 attributes: self.attributes.clone(),

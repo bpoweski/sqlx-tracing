@@ -11,7 +11,7 @@ pub async fn should_trace<'c, DB, E>(
 ) where
     DB: sqlx::Database,
     E: sqlx::Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: 'q + sqlx::IntoArguments<'q, DB>,
+    DB::Arguments: sqlx::IntoArguments<DB>,
     (i32,): Send + Unpin + for<'r> sqlx::FromRow<'r, DB::Row>,
 {
     let scope = format!("should_{name}_{system}");
@@ -35,11 +35,16 @@ pub async fn should_trace<'c, DB, E>(
     let scope_span = traces.find_scope_span(&scope).unwrap();
     let entry = scope_span.first_span().unwrap();
     assert_eq!(entry.name, name);
-    let next = traces
-        .find_child(&entry.span_id, "sqlx.fetch_optional")
-        .unwrap();
+    // The conventions name a database span after `db.query.summary`, not after the
+    // client method that issued it, so `select 1` arrives as `SELECT`.
+    let next = traces.find_child(&entry.span_id, "SELECT").unwrap();
     assert_eq!(next.string_attribute("db.system.name").unwrap(), system);
     assert_eq!(next.string_attribute("db.query.text").unwrap(), "select 1");
+    assert_eq!(
+        next.string_attribute("db.operation.name").unwrap(),
+        "SELECT"
+    );
+    assert_eq!(next.string_attribute("db.query.summary").unwrap(), "SELECT");
     assert_eq!(
         next.int_attribute("db.response.returned_rows").unwrap(),
         "1"

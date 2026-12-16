@@ -18,13 +18,36 @@ where
     }
 
     /// Commits this transaction or savepoint.
+    ///
+    /// Spanned separately from the statements it commits: on most engines this is
+    /// where the durability wait lands, so folding it into the last statement's
+    /// span would hide it.
     pub async fn commit(self) -> Result<(), Error> {
-        self.inner.commit().await
+        let span = crate::span::span_for_sql::<DB>("sqlx.commit", "COMMIT", &self.attributes);
+        async {
+            self.inner
+                .commit()
+                .await
+                .inspect_err(crate::span::record_error)
+        }
+        .instrument(span)
+        .await
     }
 
     /// Aborts this transaction or savepoint.
+    ///
+    /// Spanned so a rolled-back unit of work is distinguishable from a committed
+    /// one in the trace, rather than only in logs.
     pub async fn rollback(self) -> Result<(), Error> {
-        self.inner.rollback().await
+        let span = crate::span::span_for_sql::<DB>("sqlx.rollback", "ROLLBACK", &self.attributes);
+        async {
+            self.inner
+                .rollback()
+                .await
+                .inspect_err(crate::span::record_error)
+        }
+        .instrument(span)
+        .await
     }
 }
 
@@ -40,18 +63,18 @@ where
     type Database = DB;
 
     #[doc(hidden)]
-    fn describe<'e, 'q: 'e>(
+    fn describe<'e>(
         self,
-        sql: &'q str,
+        sql: sqlx::SqlStr,
     ) -> futures::future::BoxFuture<'e, Result<sqlx::Describe<Self::Database>, sqlx::Error>>
     where
         'c: 'e,
     {
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.describe", sql, attrs);
+        let span = crate::span::span_for_sql::<DB>("sqlx.describe", sql.as_ref(), attrs);
         Box::pin(
             async move {
-                let fut = (&mut self.inner).describe(sql);
+                let fut = (&mut *self.inner).describe(sql);
                 fut.await.inspect_err(crate::span::record_error)
             }
             .instrument(span),
@@ -69,9 +92,11 @@ where
         E: 'q + sqlx::Execute<'q, Self::Database>,
         'c: 'e,
     {
-        let sql = query.sql();
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.execute", sql, attrs);
+        let (query, span) = match crate::span::instrument!("sqlx.execute", query, attrs) {
+            Ok(v) => v,
+            Err(e) => return Box::pin(async move { Err(e) }),
+        };
         let fut = (&mut self.inner).execute(query);
         Box::pin(async move { fut.await.inspect_err(crate::span::record_error) }.instrument(span))
     }
@@ -87,11 +112,12 @@ where
         E: 'q + sqlx::Execute<'q, Self::Database>,
         'c: 'e,
     {
-        let sql = query.sql();
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.execute_many", sql, attrs);
+        let (query, span) = match crate::span::instrument!("sqlx.execute_many", query, attrs) {
+            Ok(v) => v,
+            Err(e) => return Box::pin(futures::stream::once(futures::future::ready(Err(e)))),
+        };
         let stream = (&mut self.inner).execute_many(query);
-        use futures::StreamExt;
         Box::pin(
             stream
                 .inspect(move |_| {
@@ -109,11 +135,12 @@ where
         E: 'q + sqlx::Execute<'q, Self::Database>,
         'c: 'e,
     {
-        let sql = query.sql();
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.fetch", sql, attrs);
+        let (query, span) = match crate::span::instrument!("sqlx.fetch", query, attrs) {
+            Ok(v) => v,
+            Err(e) => return Box::pin(futures::stream::once(futures::future::ready(Err(e)))),
+        };
         let stream = (&mut self.inner).fetch(query);
-        use futures::StreamExt;
         Box::pin(
             stream
                 .inspect(move |_| {
@@ -134,9 +161,11 @@ where
         E: 'q + sqlx::Execute<'q, Self::Database>,
         'c: 'e,
     {
-        let sql = query.sql();
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.fetch_all", sql, attrs);
+        let (query, span) = match crate::span::instrument!("sqlx.fetch_all", query, attrs) {
+            Ok(v) => v,
+            Err(e) => return Box::pin(async move { Err(e) }),
+        };
         let fut = (&mut self.inner).fetch_all(query);
         Box::pin(
             async move {
@@ -168,9 +197,11 @@ where
         E: 'q + sqlx::Execute<'q, Self::Database>,
         'c: 'e,
     {
-        let sql = query.sql();
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.fetch_all", sql, attrs);
+        let (query, span) = match crate::span::instrument!("sqlx.fetch_many", query, attrs) {
+            Ok(v) => v,
+            Err(e) => return Box::pin(futures::stream::once(futures::future::ready(Err(e)))),
+        };
         let stream = (&mut self.inner).fetch_many(query);
         Box::pin(
             stream
@@ -189,9 +220,11 @@ where
         E: 'q + sqlx::Execute<'q, Self::Database>,
         'c: 'e,
     {
-        let sql = query.sql();
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.fetch_one", sql, attrs);
+        let (query, span) = match crate::span::instrument!("sqlx.fetch_one", query, attrs) {
+            Ok(v) => v,
+            Err(e) => return Box::pin(async move { Err(e) }),
+        };
         let fut = (&mut self.inner).fetch_one(query);
         Box::pin(
             async move {
@@ -214,9 +247,11 @@ where
         E: 'q + sqlx::Execute<'q, Self::Database>,
         'c: 'e,
     {
-        let sql = query.sql();
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.fetch_optional", sql, attrs);
+        let (query, span) = match crate::span::instrument!("sqlx.fetch_optional", query, attrs) {
+            Ok(v) => v,
+            Err(e) => return Box::pin(async move { Err(e) }),
+        };
         let fut = (&mut self.inner).fetch_optional(query);
         Box::pin(
             async move {
@@ -228,35 +263,35 @@ where
         )
     }
 
-    fn prepare<'e, 'q: 'e>(
+    fn prepare<'e>(
         self,
-        query: &'q str,
+        query: sqlx::SqlStr,
     ) -> futures::future::BoxFuture<
         'e,
-        Result<<Self::Database as sqlx::Database>::Statement<'q>, sqlx::Error>,
+        Result<<Self::Database as sqlx::Database>::Statement, sqlx::Error>,
     >
     where
         'c: 'e,
     {
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.prepare", query, attrs);
+        let span = crate::span::span_for_sql::<DB>("sqlx.prepare", query.as_ref(), attrs);
         let fut = (&mut self.inner).prepare(query);
         Box::pin(async move { fut.await.inspect_err(crate::span::record_error) }.instrument(span))
     }
 
-    fn prepare_with<'e, 'q: 'e>(
+    fn prepare_with<'e>(
         self,
-        sql: &'q str,
+        sql: sqlx::SqlStr,
         parameters: &'e [<Self::Database as sqlx::Database>::TypeInfo],
     ) -> futures::future::BoxFuture<
         'e,
-        Result<<Self::Database as sqlx::Database>::Statement<'q>, sqlx::Error>,
+        Result<<Self::Database as sqlx::Database>::Statement, sqlx::Error>,
     >
     where
         'c: 'e,
     {
         let attrs = &self.attributes;
-        let span = crate::instrument!("sqlx.prepare_with", sql, attrs);
+        let span = crate::span::span_for_sql::<DB>("sqlx.prepare_with", sql.as_ref(), attrs);
         let fut = (&mut self.inner).prepare_with(sql, parameters);
         Box::pin(async move { fut.await.inspect_err(crate::span::record_error) }.instrument(span))
     }
