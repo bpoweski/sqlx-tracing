@@ -39,7 +39,6 @@ fn pool_sqlite_is_clone() {
     assert_clone::<Pool<Sqlite>>();
 }
 
-#[cfg(feature = "offline")]
 #[tokio::test]
 async fn query_macro_executes_through_tracing_executors() {
     let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();

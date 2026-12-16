@@ -20,12 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - derive `db.operation.name`, `db.collection.name`, and `db.query.summary` from the statement, via a scanner that skips comments, string literals, and CTE bodies
 - span `BEGIN`, `COMMIT`, and `ROLLBACK` (`Pool::begin`, `Pool::try_begin`, `Transaction::commit`, `Transaction::rollback`), which previously bypassed the traced executor and so left transaction boundaries and commit latency invisible in the span tree
-- add `offline` feature to enable `Executor::describe` tracing for compile-time `query!` / offline mode (sqlx 0.9 gates `describe` behind its own offline support; enable with `sqlx-tracing/offline` alongside your database feature, e.g. `features = ["postgres", "offline"]`)
+- support compile-time `query!` macros: `sqlx/macros` is always enabled, so the `Executor` impls include `describe` whichever sqlx features the rest of the build turns on (the `offline` feature is a no-op kept for compatibility)
 - add SQLite compile-time `query!` coverage for pools, acquired connections, and transaction executors
 
 ### Fixed
 
-- gate `describe` implementations behind `offline` so the crate builds without enabling sqlx's offline machinery by default (fixes `cargo publish` verify failures)
+- record `BEGIN`, `COMMIT`, and `ROLLBACK` failures on their own span instead of the caller's
 - preserve SQLx `Execute::persistent()` and prepared statement metadata while reconstructing queries for tracing
 - record `fetch_many` operations with a dedicated `sqlx.fetch_many` span name
 

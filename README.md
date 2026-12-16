@@ -10,7 +10,7 @@
 - **Error Recording**: A failed statement sets the span status, and records the SQLSTATE as `error.type` and `db.response.status_code`.
 - **Returned Rows**: The number of rows returned by queries is recorded for observability.
 - **Database Agnostic**: Supports PostgreSQL, MySQL, and SQLite via feature flags.
-- **SQLx Macros**: Supports compile-time checked `query!` macros with the `offline` feature.
+- **SQLx Macros**: Supports compile-time checked `query!` macros.
 
 ## Span Attributes
 
@@ -53,7 +53,8 @@ Enable the desired database feature:
 - For PostgreSQL: `features = ["postgres"]`
 - For MySQL: `features = ["mysql"]`
 - For SQLite: `features = ["sqlite"]`
-- For SQLx `query!` / offline support: add `offline`, for example `features = ["postgres", "offline"]`
+
+The `offline` feature is a no-op kept for compatibility; `query!` support is always enabled.
 
 Wrap your SQLx pool:
 
@@ -96,7 +97,7 @@ let result: Option<i32> = sqlx::query_scalar("select 1")
     .await?;
 ```
 
-With the `offline` feature, SQLx compile-time checked queries use the same executors:
+SQLx compile-time checked queries use the same executors:
 
 ```rust,ignore
 // column name needed for query! macro, use alias

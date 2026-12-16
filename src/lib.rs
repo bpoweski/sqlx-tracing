@@ -181,15 +181,18 @@ where
         DB: crate::prelude::Database,
     {
         let span = crate::span::span_for_sql::<DB>("sqlx.begin", "BEGIN", &self.attributes);
-        self.inner
-            .begin()
-            .instrument(span)
-            .await
-            .inspect_err(crate::span::record_error)
-            .map(|inner| Transaction {
-                inner,
-                attributes: self.attributes.clone(),
-            })
+        async {
+            self.inner
+                .begin()
+                .await
+                .inspect_err(crate::span::record_error)
+        }
+        .instrument(span)
+        .await
+        .map(|inner| Transaction {
+            inner,
+            attributes: self.attributes.clone(),
+        })
     }
 
     /// Attempts to retrieve a connection and immediately begins a new transaction if successful.
@@ -200,17 +203,20 @@ where
         DB: crate::prelude::Database,
     {
         let span = crate::span::span_for_sql::<DB>("sqlx.begin", "BEGIN", &self.attributes);
-        self.inner
-            .try_begin()
-            .instrument(span)
-            .await
-            .inspect_err(crate::span::record_error)
-            .map(|t| {
-                t.map(|inner| Transaction {
-                    inner,
-                    attributes: self.attributes.clone(),
-                })
+        async {
+            self.inner
+                .try_begin()
+                .await
+                .inspect_err(crate::span::record_error)
+        }
+        .instrument(span)
+        .await
+        .map(|t| {
+            t.map(|inner| Transaction {
+                inner,
+                attributes: self.attributes.clone(),
             })
+        })
     }
 
     /// Acquires a pooled connection, instrumented for tracing.

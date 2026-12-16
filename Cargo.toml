@@ -14,14 +14,17 @@ keywords = ["sqlx", "tracing", "opentelemetry", "database", "observability"]
 categories = ["database", "development-tools::debugging", "development-tools::profiling", "asynchronous"]
 
 [features]
-offline = ["sqlx/macros"]
+# No-op kept for compatibility: `sqlx/macros` is now always enabled.
+offline = []
 postgres = ["sqlx/postgres"]
 sqlite = ["sqlx/sqlite"]
 mysql = ["sqlx/mysql"]
 
 [dependencies]
 futures = { version = "0.3" }
-sqlx = { version = "0.9", default-features = false, features = ["derive"] }
+# `macros` adds `Executor::describe` to the trait. Cargo unifies features, so any crate in the
+# build can turn it on; enabling it here keeps our impls complete either way.
+sqlx = { version = "0.9", default-features = false, features = ["macros"] }
 tracing = { version = "0.1" }
 
 [dev-dependencies]
@@ -34,3 +37,4 @@ serial_test = { version = "3.4" }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
 testcontainers = "0.25"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }

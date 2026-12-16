@@ -18,7 +18,6 @@ where
     type Database = DB;
 
     #[doc(hidden)]
-    #[cfg(feature = "offline")]
     fn describe<'e>(
         self,
         sql: sqlx::SqlStr,
@@ -263,7 +262,6 @@ where
     type Database = DB;
 
     #[doc(hidden)]
-    #[cfg(feature = "offline")]
     fn describe<'e>(
         self,
         sql: sqlx::SqlStr,

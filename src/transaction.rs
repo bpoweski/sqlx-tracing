@@ -24,11 +24,14 @@ where
     /// span would hide it.
     pub async fn commit(self) -> Result<(), Error> {
         let span = crate::span::span_for_sql::<DB>("sqlx.commit", "COMMIT", &self.attributes);
-        self.inner
-            .commit()
-            .instrument(span)
-            .await
-            .inspect_err(crate::span::record_error)
+        async {
+            self.inner
+                .commit()
+                .await
+                .inspect_err(crate::span::record_error)
+        }
+        .instrument(span)
+        .await
     }
 
     /// Aborts this transaction or savepoint.
@@ -37,11 +40,14 @@ where
     /// one in the trace, rather than only in logs.
     pub async fn rollback(self) -> Result<(), Error> {
         let span = crate::span::span_for_sql::<DB>("sqlx.rollback", "ROLLBACK", &self.attributes);
-        self.inner
-            .rollback()
-            .instrument(span)
-            .await
-            .inspect_err(crate::span::record_error)
+        async {
+            self.inner
+                .rollback()
+                .await
+                .inspect_err(crate::span::record_error)
+        }
+        .instrument(span)
+        .await
     }
 }
 
@@ -57,7 +63,6 @@ where
     type Database = DB;
 
     #[doc(hidden)]
-    #[cfg(feature = "offline")]
     fn describe<'e>(
         self,
         sql: sqlx::SqlStr,
